@@ -1,0 +1,48 @@
+name: Render Sunucu Uyandirma ve Aktif Tutma
+
+on:
+  schedule:
+    # Hafta ici (Pazartesi-Cuma): Turkiye saati ile 07:00 - 22:00 arasi (UTC 04:00 - 18:50) her 10 dakikada bir
+    - cron: '*/10 4-18 * * 1-5'
+    # Hafta sonu (Cumartesi-Pazar): Turkiye saati ile 09:00 - 21:00 arasi (UTC 06:00 - 17:50) her 10 dakikada bir
+    - cron: '*/10 6-17 * * 0,6'
+  workflow_dispatch: # GitHub Actions sekmesinden manuel test edebilmek icin
+
+jobs:
+  wake-and-keep-alive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Sunucu Durumunu Kontrol Et ve Gerekirse Uyandir
+        run: |
+          PING_URL="https://ilk-yardim-app.onrender.com/ping"
+          HOME_URL="https://ilk-yardim-app.onrender.com/"
+          UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
+
+          echo "1) Hizli kontrol yapiliyor: $PING_URL"
+          STATUS=$(curl -s --max-time 10 -o /dev/null -w "%{http_code}" -A "$UA" "$PING_URL" || echo "000")
+          echo "Ilk yanit kodu: $STATUS"
+
+          if [ "$STATUS" = "200" ]; then
+            echo "Sunucu zaten uyanik ve aktif (200 OK)."
+            exit 0
+          fi
+
+          echo "2) Sunucu uykuda ($STATUS). Gercek Chrome tarayicisi (Headless) ile uyandirma sinyali gonderiliyor..."
+          if command -v google-chrome >/dev/null 2>&1; then
+            timeout 45s google-chrome --headless --no-sandbox --disable-gpu --dump-dom "$HOME_URL" >/dev/null 2>&1 || true
+          fi
+
+          echo "3) Sunucunun tamamen ayaga kalkmasi bekleniyor (en fazla 90 saniye)..."
+          for i in $(seq 1 18); do
+            STATUS=$(curl -s -L --max-time 10 -o /dev/null -w "%{http_code}" -A "$UA" "$PING_URL" || echo "000")
+            echo "Deneme $i/18 -> HTTP $STATUS"
+            if [ "$STATUS" = "200" ]; then
+              echo "Basarili! Sunucu uyandi ve 200 OK yaniti verdi."
+              exit 0
+            fi
+            sleep 5
+          done
+
+          echo "Uyari: Sunucu henuz 200 donmedi (son kod: $STATUS), bir sonraki calismada tekrar denenecek."
+          exit 0
